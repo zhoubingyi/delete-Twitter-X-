@@ -1,169 +1,302 @@
 (async function () {
-	const delay = (ms) => new Promise((res) => setTimeout(res, ms));
-	let deleted = 0;
+	"use strict";
 
-	// 更稳健的从页面读取用户名（带@）
-	function getMyUsernameFromPage() {
-		const spans = document.querySelectorAll("span.css-1jxf684.r-bcqeeo.r-1ttztb7.r-qvutc0.r-poiln3");
-		for (const span of spans) {
-			const text = span.innerText?.trim();
-			if (text && text.startsWith("@")) {
-				return text;
-			}
-		}
-		return null;
+	const config = {
+		maxLoops: 100,
+		menuTimeout: 2500,
+		confirmTimeout: 3000,
+		pageLoadDelay: 1800,
+		betweenActionsDelay: 250,
+		afterDeleteDelay: 900,
+		stuckLimit: 4,
+	};
+
+	const state = {
+		deleted: 0,
+		skipped: 0,
+		failures: 0,
+		seenTweets: new WeakSet(),
+		attempts: new WeakMap(),
+		targetUsername: getTargetUsernameFromUrl(),
+		stop: false,
+	};
+
+	const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+	function log(message) {
+		console.log(`[delete-x] ${message}`);
 	}
 
-	// 删除所有侧边栏元素
-	document
-		.querySelectorAll('div.css-175oi2r.r-aqfbo4.r-1l8l4mf.r-1hycxz[data-testid="sidebarColumn"]')
-		.forEach((el) => el.remove());
-
-	const myUsername = getMyUsernameFromPage();
-	if (!myUsername) {
-		console.error("❌ 无法获取用户名，请检查页面结构 / ❌ Unable to get username, please check page structure");
-		return;
-	}
-	console.log("✅ 识别用户名: " + myUsername + " / ✅ Username detected: " + myUsername);
-
-	function findOwnTweetMenuButtons() {
-		const buttons = [...document.querySelectorAll('button[data-testid="caret"], button[aria-label="更多"]')];
-
-		return buttons.filter((btn) => {
-			if (btn.getAttribute("aria-expanded") !== "false") return false;
-
-			const article = btn.closest("article");
-			if (!article) return false;
-
-			const userNameDiv = article.querySelector('div[data-testid="User-Name"]');
-			if (!userNameDiv) return false;
-
-			const userLink = userNameDiv.querySelector('a[href^="/"]');
-			if (!userLink) return false;
-
-			const usernameFromHref = userLink.getAttribute("href").replace(/^\/+/, "").toLowerCase();
-
-			return usernameFromHref === myUsername.replace(/^@/, "").toLowerCase();
-		});
+	function warn(message, error) {
+		console.warn(`[delete-x] ${message}`, error || "");
 	}
 
-	async function waitFor(conditionFn, timeout = 1500, interval = 50) {
-		const start = Date.now();
-		while (Date.now() - start < timeout) {
+	function normalizeText(value) {
+		return (value || "").replace(/\s+/g, " ").trim().toLowerCase();
+	}
+
+	function isVisible(element) {
+		if (!element) return false;
+		const rect = element.getBoundingClientRect();
+		const style = window.getComputedStyle(element);
+		return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+	}
+
+	function getTargetUsernameFromUrl() {
+		const reservedPaths = new Set([
+			"compose",
+			"explore",
+			"home",
+			"i",
+			"messages",
+			"notifications",
+			"search",
+			"settings",
+		]);
+		const username = location.pathname.split("/").filter(Boolean)[0];
+
+		if (!username || reservedPaths.has(username.toLowerCase())) return null;
+		return username.toLowerCase();
+	}
+
+	function getTweetUsername(tweet) {
+		const userNameBlock = tweet.querySelector('[data-testid="User-Name"]');
+		const profileLink = userNameBlock?.querySelector('a[href^="/"]:not([href*="/status/"])');
+		const username = profileLink?.getAttribute("href")?.split("/").filter(Boolean)[0];
+
+		return username ? username.toLowerCase() : null;
+	}
+
+	function isTargetTweet(tweet) {
+		if (!state.targetUsername) return false;
+		return getTweetUsername(tweet) === state.targetUsername;
+	}
+
+	function dispatchEscape() {
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+	}
+
+	function safeClick(element) {
+		if (!element) return;
+		element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
+		element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+		element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+		element.click();
+	}
+
+	async function waitFor(conditionFn, timeout = 1500, interval = 80) {
+		const startedAt = Date.now();
+
+		while (Date.now() - startedAt < timeout) {
 			const result = conditionFn();
 			if (result) return result;
 			await delay(interval);
 		}
+
 		return null;
 	}
 
-	async function waitForMenuOpen(timeout = 1000) {
-		return await waitFor(() => {
-			const menu = document.querySelector('div[role="menu"]');
-			return menu && menu.offsetParent !== null;
-		}, timeout);
+	function getVisibleTweets() {
+		return [...document.querySelectorAll('article[data-testid="tweet"]')].filter(
+			(tweet) => isVisible(tweet) && isTargetTweet(tweet)
+		);
 	}
 
-	async function clickMenuAndDelete() {
-		let consecutiveMenuFails = 0;
+	function findTweetMenuButton(tweet) {
+		const buttons = [
+			...tweet.querySelectorAll(
+				[
+					'button[data-testid="caret"]',
+					'button[aria-haspopup="menu"]',
+					'button[aria-label="More"]',
+					'button[aria-label="更多"]',
+					'button[aria-label="More options"]',
+				].join(",")
+			),
+		];
 
-		const buttons = findOwnTweetMenuButtons();
-		console.log(`🔍 找到 ${buttons.length} 个属于自己的菜单按钮 / Found ${buttons.length} own tweet menu buttons`);
+		return buttons.find((button) => {
+			const label = normalizeText(button.getAttribute("aria-label"));
+			const testId = button.getAttribute("data-testid");
+			const expanded = button.getAttribute("aria-expanded");
+			const looksLikeMenu = testId === "caret" || label.includes("more") || label.includes("更多");
 
-		for (const btn of buttons) {
+			return looksLikeMenu && expanded !== "true" && isVisible(button);
+		});
+	}
+
+	function getOpenMenu() {
+		const menus = [...document.querySelectorAll('div[role="menu"]')].filter(isVisible);
+		return menus[menus.length - 1] || null;
+	}
+
+	function findDeleteMenuItem(menu) {
+		const menuItems = [...menu.querySelectorAll('[role="menuitem"]')].filter(isVisible);
+
+		return menuItems.find((item) => {
+			const text = normalizeText(item.innerText || item.textContent);
+			return text.includes("delete") || text.includes("删除");
+		});
+	}
+
+	function findConfirmButton() {
+		const candidates = [
+			'[data-testid="confirmationSheetConfirm"]',
+			'[data-testid="tweetButton"]',
+			'button[role="button"]',
+		];
+
+		return candidates
+			.flatMap((selector) => [...document.querySelectorAll(selector)])
+			.find((button) => {
+				const text = normalizeText(button.innerText || button.textContent);
+				const testId = button.getAttribute("data-testid");
+				return isVisible(button) && (testId === "confirmationSheetConfirm" || text === "delete" || text === "删除");
+			});
+	}
+
+	async function openTweetMenu(tweet, button) {
+		tweet.scrollIntoView({ behavior: "instant", block: "center" });
+		await delay(config.betweenActionsDelay);
+
+		safeClick(button);
+		let menu = await waitFor(getOpenMenu, config.menuTimeout);
+		if (menu) return menu;
+
+		dispatchEscape();
+		await delay(config.betweenActionsDelay);
+
+		safeClick(button);
+		return waitFor(getOpenMenu, config.menuTimeout);
+	}
+
+	async function waitForTweetRemoved(tweet) {
+		return waitFor(() => !document.body.contains(tweet) || !isVisible(tweet), 2500);
+	}
+
+	async function deleteTweet(tweet) {
+		if (state.seenTweets.has(tweet)) return "seen";
+
+		const attempts = state.attempts.get(tweet) || 0;
+		if (attempts >= 3) {
+			state.seenTweets.add(tweet);
+			return "max-attempts-reached";
+		}
+
+		state.attempts.set(tweet, attempts + 1);
+
+		const menuButton = findTweetMenuButton(tweet);
+		if (!menuButton) {
+			state.seenTweets.add(tweet);
+			return "no-menu";
+		}
+
+		const menu = await openTweetMenu(tweet, menuButton);
+		if (!menu) return "menu-not-opened";
+
+		const deleteItem = await waitFor(() => findDeleteMenuItem(menu), config.menuTimeout);
+		if (!deleteItem) {
+			dispatchEscape();
+			return "delete-option-not-found";
+		}
+
+		safeClick(deleteItem);
+
+		const confirmButton = await waitFor(findConfirmButton, config.confirmTimeout);
+		if (!confirmButton) {
+			dispatchEscape();
+			return "confirm-not-found";
+		}
+
+		safeClick(confirmButton);
+		await waitForTweetRemoved(tweet);
+		await delay(config.afterDeleteDelay);
+
+		state.deleted += 1;
+		state.seenTweets.add(tweet);
+		return "deleted";
+	}
+
+	async function processVisibleTweets() {
+		const tweets = getVisibleTweets();
+		let deletedThisPass = 0;
+
+		log(`找到 ${tweets.length} 条可见推文 / Found ${tweets.length} visible tweets`);
+
+		for (const tweet of tweets) {
+			if (state.stop) break;
+
 			try {
-				btn.scrollIntoView({ behavior: "instant", block: "center" });
-				await delay(100);
+				const result = await deleteTweet(tweet);
 
-				btn.click();
-				await delay(100);
-
-				let menuOpened = await waitForMenuOpen();
-				if (!menuOpened) {
-					document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-					await delay(100);
-
-					btn.click();
-					await delay(200);
-
-					menuOpened = await waitForMenuOpen();
+				if (result === "deleted") {
+					deletedThisPass += 1;
+					log(`已删除第 ${state.deleted} 条 / Deleted tweet #${state.deleted}`);
+				} else if (result !== "seen") {
+					state.skipped += 1;
+					log(`跳过：${result} / Skipped: ${result}`);
 				}
-
-				if (!menuOpened) {
-					consecutiveMenuFails++;
-					console.log(
-						`❌ 菜单没打开，跳过该按钮 (连续失败次数: ${consecutiveMenuFails}) / Menu not opened, skipping this button (consecutive fails: ${consecutiveMenuFails})`
-					);
-
-					if (consecutiveMenuFails >= 3) {
-						console.log(
-							"⚠️ 连续3次菜单没打开，触发滚动加载更多推文 / 3 consecutive menu open fails, triggering scroll to load more tweets"
-						);
-						return false;
-					}
-
-					continue;
-				} else {
-					consecutiveMenuFails = 0;
-				}
-
-				let deleteItem = await waitFor(() => {
-					return [...document.querySelectorAll('div[role="menuitem"]')].find((el) => {
-						const text = el?.innerText?.toLowerCase() || "";
-						return text.includes("删除") || text.includes("delete");
-					});
-				}, 1000);
-
-				if (!deleteItem) {
-					console.log(
-						'❌ 没找到“删除”按钮，关闭菜单并跳过 / "Delete" option not found, closing menu and skipping'
-					);
-					document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-					await delay(100);
-					continue;
-				}
-
-				deleteItem.click();
-				await delay(300);
-
-				const confirmBtn = await waitFor(
-					() => document.querySelector('[data-testid="confirmationSheetConfirm"]'),
-					1500
-				);
-				if (confirmBtn) {
-					confirmBtn.click();
-					deleted++;
-					console.log(`✅ 已删除第 ${deleted} 条 / Deleted tweet #${deleted}`);
-				} else {
-					console.log(
-						"⚠️ 找不到确认按钮，可能已取消删除 / Confirmation button not found, maybe deletion was cancelled"
-					);
-				}
-
-				await delay(700);
-			} catch (e) {
-				console.warn(`❌ 删除失败: ${e.message} / Deletion failed: ${e.message}`);
-				await delay(500);
+			} catch (error) {
+				state.failures += 1;
+				warn(`删除失败 / Deletion failed: ${error.message}`, error);
+				dispatchEscape();
+				await delay(config.afterDeleteDelay);
 			}
 		}
 
-		return true;
+		return deletedThisPass;
 	}
 
-	async function autoScrollAndDelete(maxLoops = 100) {
-		for (let i = 0; i < maxLoops; i++) {
-			const result = await clickMenuAndDelete();
+	function scrollForMoreContent(loopIndex) {
+		const viewportScroll = Math.max(window.innerHeight * 0.9, 700);
+		const deletedBoost = Math.floor(state.deleted / 5) * 300;
+		const loopBoost = Math.min(loopIndex * 80, 800);
 
-			if (!result) {
-				let baseScroll = document.body.scrollHeight;
-				let extraScroll = Math.floor(deleted / 5) * 1000;
-				window.scrollTo(0, baseScroll + extraScroll);
-				console.log(`⬇️ 页面滚动以加载更多推文 / Scrolling down to load more tweets`);
-				await delay(1500);
-			}
+		window.scrollBy({ top: viewportScroll + deletedBoost + loopBoost, behavior: "smooth" });
+	}
+
+	async function autoScrollAndDelete() {
+		let stuckCount = 0;
+		let previousHeight = document.body.scrollHeight;
+
+		window.__deleteXStop = () => {
+			state.stop = true;
+			log("收到停止信号 / Stop requested");
+		};
+
+		log("开始执行。需要停止时，在控制台运行 window.__deleteXStop() / Started. Run window.__deleteXStop() to stop.");
+
+		if (!state.targetUsername) {
+			warn("无法从当前 URL 识别用户名，请在自己的 Profile 或 Replies 页面运行脚本 / Unable to detect username from URL.");
+			return;
 		}
 
-		console.log(`🎉 删除完成，已尝试删除 ${deleted} 条推文 / Done! Attempted to delete ${deleted} tweets`);
+		log(`目标用户名：@${state.targetUsername} / Target username: @${state.targetUsername}`);
+
+		for (let i = 0; i < config.maxLoops && !state.stop; i += 1) {
+			const deletedThisPass = await processVisibleTweets();
+			const currentHeight = document.body.scrollHeight;
+
+			if (deletedThisPass === 0 && currentHeight <= previousHeight) {
+				stuckCount += 1;
+			} else {
+				stuckCount = 0;
+			}
+
+			if (stuckCount >= config.stuckLimit) {
+				log("连续多轮没有新内容或删除进展，自动停止 / No progress for several passes, stopping.");
+				break;
+			}
+
+			previousHeight = currentHeight;
+			scrollForMoreContent(i);
+			log("向下滚动加载更多内容 / Scrolling to load more content");
+			await delay(config.pageLoadDelay);
+		}
+
+		log(
+			`完成：已删除 ${state.deleted} 条，跳过 ${state.skipped} 条，失败 ${state.failures} 次 / Done: deleted ${state.deleted}, skipped ${state.skipped}, failures ${state.failures}`
+		);
 	}
 
 	await autoScrollAndDelete();

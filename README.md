@@ -1,19 +1,25 @@
 📄 This README is available in: [中文 (简体)](./README.zh.md) | English (current)
 
-# 🧹 Auto Bulk Tweet Deletion Script
+# Delete X Tweets Safely - Tampermonkey Bulk Tweet Deleter
 
-> A browser script for automatically deleting tweets and replies on Twitter Web.  
-> Supports menu clicking, delete confirmation, auto-scrolling, and scroll-boosting every 5 deletions to load more content efficiently.
+> A Tampermonkey userscript for manually bulk-deleting your own X/Twitter tweets and replies from the web app.
 
----
+Keywords: Tampermonkey, userscript, X, Twitter, bulk delete tweets, delete Tweets, delete Replies, tweet deleter.
+
+Repository: [https://github.com/zhoubingyi/delete-Twitter-X-](https://github.com/zhoubingyi/delete-Twitter-X-)
+
+Install URL: [delete-x-tampermonkey.user.js](https://github.com/zhoubingyi/delete-Twitter-X-/raw/main/delete-x-tampermonkey.user.js)
 
 ## 🧩 Features
 
-- ✅ Automatically finds the menu button on tweets or replies  
-- ✅ Clicks the "Delete" option and confirms it  
-- 🔁 Scrolls further every 5 deletions to load more content  
-- ⚙️ Auto-retries and skips tweets if deletion fails  
-- 🌐 Works with both English and Chinese Twitter interfaces
+- Manual start only; the script never deletes immediately after installation
+- Confirmation prompt before a deletion run starts
+- Floating start / stop control panel in the bottom-right corner
+- Only handles tweets that match the current Profile or Replies page username
+- Opens the tweet menu, clicks delete, and confirms deletion
+- Retries transient failures and stops automatically when no progress is detected
+- Supports `x.com` and `twitter.com`
+- Supports English and Chinese delete menu labels
 
 ---
 
@@ -30,15 +36,42 @@
 
 ---
 
-## 🌐 Requirements
+## 🌐 Requirements And Files
 
 - Twitter on desktop browser  
 - Logged-in account  
 - JavaScript-enabled browser (ES6+)
+- Tampermonkey is recommended for [`delete-x-tampermonkey.user.js`](./delete-x-tampermonkey.user.js)
+- `delete.js` is kept as the console version for debugging or manual execution
 
 ---
 
 ## 🚀 How to Use
+
+### Tampermonkey Version
+
+1. Install the [Tampermonkey](https://www.tampermonkey.net/) browser extension
+2. Open the install URL: [delete-x-tampermonkey.user.js](https://github.com/zhoubingyi/delete-Twitter-X-/raw/main/delete-x-tampermonkey.user.js)
+3. Tampermonkey should open the install page; click `Install`
+4. Open `https://x.com/` or `https://twitter.com/`
+5. Go to your own Profile page or Replies tab
+6. Use the `Delete X` panel in the bottom-right corner
+7. Click `开始删除`, then confirm the browser prompt
+8. Click `停止` if you need to stop the run
+
+> The Tampermonkey version does not auto-delete. You must click start and confirm before deletion begins.
+
+### Manual Install
+
+If the install URL does not open Tampermonkey automatically:
+
+1. Open the Tampermonkey dashboard
+2. Click `+` to create a new script
+3. Remove the default code
+4. Copy all contents from [`delete-x-tampermonkey.user.js`](./delete-x-tampermonkey.user.js)
+5. Paste and save
+
+### Console Version
 
 1. Open Twitter and log in to your account  
 2. For original tweets: go to your **Profile** page  
@@ -50,12 +83,35 @@
 
 ---
 
+## 🔄 Updates
+
+The Tampermonkey script includes:
+
+```js
+// @downloadURL  https://raw.githubusercontent.com/zhoubingyi/delete-Twitter-X-/main/delete-x-tampermonkey.user.js
+// @updateURL    https://raw.githubusercontent.com/zhoubingyi/delete-Twitter-X-/main/delete-x-tampermonkey.user.js
+```
+
+After new versions are pushed to the GitHub `main` branch, Tampermonkey can check for updates automatically.
+
+---
+
+## 🔎 Discovery
+
+- GitHub search keywords: `Delete X Tweets Safely`, `Tampermonkey Twitter delete tweets`, `X bulk tweet deleter`
+- Recommended GitHub topics: `tampermonkey`, `userscript`, `twitter`, `x`, `tweet-deleter`
+- For wider userscript discovery, publish the script to [Greasy Fork](https://greasyfork.org/)
+
+---
+
 ## ⚠️ Notes
 
 - Deletion is **irreversible** – use with caution  
 - Retweets and Likes are **not yet supported**  
+- In the Tampermonkey version, only click start on your own Profile or Replies page
 - Don’t refresh or navigate away while the script runs  
 - Increase the delay in the script if your page loads slowly  
+- X/Twitter changes its DOM often; selectors may need updates if buttons stop being detected
 
 ---
 
@@ -67,6 +123,8 @@
 - [x] Bilingual (English + Chinese) log output  
 - [x] Auto-skip and retry on errors  
 - [x] UI support for both English and Chinese Twitter
+- [x] Tampermonkey userscript wrapper
+- [x] Floating start / stop control panel
 
 ---
 
@@ -75,8 +133,7 @@
 - [ ] ❌ Support deleting **Retweets**  
 - [ ] ❌ Support unliking **Liked Tweets**  
 - [ ] ⏳ Auto-detect current content type (tweet/reply/retweet)  
-- [ ] ⏳ Provide UI panel to select deletion mode  
-- [ ] ⏳ Convert to browser extension
+- [ ] ⏳ Add deletion mode selection to the UI panel
 
 ---
 
