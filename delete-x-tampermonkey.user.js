@@ -2,7 +2,7 @@
 // @name         Delete X Tweets Safely
 // @name:zh-CN   安全批量删除 X 推文
 // @namespace    https://github.com/zhoubingyi/delete-Twitter-X-
-// @version      1.0.0
+// @version      1.0.1
 // @description  Add a manual control panel to delete your own X/Twitter tweets and replies.
 // @description:zh-CN 在 X/Twitter 页面添加手动控制面板，用于批量删除自己的推文和回复。
 // @author       delete-Twitter-X-
@@ -118,9 +118,24 @@
 
 	function safeClick(element) {
 		if (!element) return;
-		element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
-		element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
-		element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+
+		const targetWindow = element.ownerDocument?.defaultView;
+		const MouseEventConstructor = targetWindow?.MouseEvent || MouseEvent;
+
+		for (const eventName of ["mouseover", "mousedown", "mouseup"]) {
+			try {
+				element.dispatchEvent(
+					new MouseEventConstructor(eventName, {
+						bubbles: true,
+						cancelable: true,
+						view: targetWindow,
+					})
+				);
+			} catch (error) {
+				element.dispatchEvent(new MouseEventConstructor(eventName, { bubbles: true, cancelable: true }));
+			}
+		}
+
 		element.click();
 	}
 

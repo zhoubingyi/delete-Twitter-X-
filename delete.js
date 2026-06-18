@@ -78,9 +78,24 @@
 
 	function safeClick(element) {
 		if (!element) return;
-		element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
-		element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
-		element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+
+		const targetWindow = element.ownerDocument?.defaultView;
+		const MouseEventConstructor = targetWindow?.MouseEvent || MouseEvent;
+
+		for (const eventName of ["mouseover", "mousedown", "mouseup"]) {
+			try {
+				element.dispatchEvent(
+					new MouseEventConstructor(eventName, {
+						bubbles: true,
+						cancelable: true,
+						view: targetWindow,
+					})
+				);
+			} catch (error) {
+				element.dispatchEvent(new MouseEventConstructor(eventName, { bubbles: true, cancelable: true }));
+			}
+		}
+
 		element.click();
 	}
 
