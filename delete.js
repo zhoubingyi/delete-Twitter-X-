@@ -59,12 +59,52 @@
 		return username.toLowerCase();
 	}
 
-	function getTweetUsername(tweet) {
-		const userNameBlock = tweet.querySelector('[data-testid="User-Name"]');
-		const profileLink = userNameBlock?.querySelector('a[href^="/"]:not([href*="/status/"])');
-		const username = profileLink?.getAttribute("href")?.split("/").filter(Boolean)[0];
+	const tweetSelector = 'article, [role="article"], [data-testid="tweet"]';
+	const moreSelector = 'button[data-testid="caret"], button[data-slot="xds-menu-trigger"], button[aria-haspopup="menu"], button[aria-label="More"], button[aria-label="更多"], button[aria-label="More options"]';
 
-		return username ? username.toLowerCase() : null;
+	function isMoreButton(button) {
+		const label = normalizeText(button.getAttribute("aria-label"));
+		return button.dataset.testid === "caret" ||
+			["more", "more options", "更多", "更多选项"].includes(label) ||
+			!!button.querySelector('use[href="#icon-more-dots-hor"]');
+	}
+
+	function belongsToTweet(element, tweet) {
+		for (let node = element.parentElement; node && node !== tweet; node = node.parentElement) {
+			if (node.matches(tweetSelector + ', div[role="link"]')) return false;
+		}
+		return tweet.contains(element);
+	}
+
+	function getTweetUsername(tweet) {
+		const profile = [...tweet.querySelectorAll('[data-testid="User-Name"] a[href]')]
+			.find((link) => belongsToTweet(link, tweet) && link.origin === location.origin && /^\/\w+\/?$/.test(link.pathname));
+		if (profile) return profile.pathname.split("/")[1].toLowerCase();
+
+		const authors = new Set();
+		for (const link of tweet.querySelectorAll('a[href*="/status/"]')) {
+			if (link.origin !== location.origin || !belongsToTweet(link, tweet)) continue;
+			const match = link.pathname.match(/^\/(\w+)\/status\/\d+\/?$/);
+			if (!match || match[1] === "i") continue;
+			const author = match[1].toLowerCase();
+			if (link.querySelector("time")) return author;
+			authors.add(author);
+		}
+		return authors.size === 1 ? [...authors][0] : null;
+	}
+
+	function getTweetContainer(button) {
+		const article = button.closest(tweetSelector);
+		if (article) return article;
+
+		// For layouts without an article, stop before crossing into another post.
+		for (let node = button.parentElement; node && !node.matches('main, [role="main"], body'); node = node.parentElement) {
+			if (node.querySelector(tweetSelector)) break;
+			if ([...node.querySelectorAll(moreSelector)].filter(isMoreButton).length !== 1) break;
+			if (node.querySelector('a[href*="/status/"], [data-testid="User-Name"]') && getTweetUsername(node)) return node;
+			if (node.matches('div[role="link"]')) break;
+		}
+		return null;
 	}
 
 	function isTargetTweet(tweet) {
@@ -112,77 +152,65 @@
 	}
 
 	function getVisibleTweets() {
-		return [...document.querySelectorAll('article[data-testid="tweet"]')].filter(
-			(tweet) => isVisible(tweet) && isTargetTweet(tweet)
-		);
+		const buttons = [...document.querySelectorAll(moreSelector)].filter(isMoreButton);
+		const containers = [...new Set(buttons.map(getTweetContainer).filter(Boolean))];
+		const visible = containers.filter(isVisible);
+		const matches = visible.filter(isTargetTweet);
+		if (!matches.length) {
+			const known = visible.filter((tweet) => getTweetUsername(tweet)).length;
+			log(`诊断 | 更多按钮 ${buttons.length} | 帖子容器 ${containers.length} | 可见 ${visible.length} | 已识别作者 ${known} | 匹配 @${state.targetUsername} 0`);
+		}
+		return matches;
 	}
 
 	function findTweetMenuButton(tweet) {
-		const buttons = [
-			...tweet.querySelectorAll(
-				[
-					'button[data-testid="caret"]',
-					'button[aria-haspopup="menu"]',
-					'button[aria-label="More"]',
-					'button[aria-label="更多"]',
-					'button[aria-label="More options"]',
-				].join(",")
-			),
-		];
-
-		return buttons.find((button) => {
-			const label = normalizeText(button.getAttribute("aria-label"));
-			const testId = button.getAttribute("data-testid");
-			const expanded = button.getAttribute("aria-expanded");
-			const looksLikeMenu = testId === "caret" || label.includes("more") || label.includes("更多");
-
-			return looksLikeMenu && expanded !== "true" && isVisible(button);
-		});
+		return [...tweet.querySelectorAll(moreSelector)].find((button) =>
+			isMoreButton(button) && belongsToTweet(button, tweet) && isVisible(button)
+		);
 	}
 
-	function getOpenMenu() {
-		const menus = [...document.querySelectorAll('div[role="menu"]')].filter(isVisible);
-		return menus[menus.length - 1] || null;
+	function getOpenMenu(button) {
+		const controls = button.getAttribute("aria-controls");
+		const menus = [...document.querySelectorAll('[role="menu"], [data-slot="xds-menu-content"]')]
+			.filter((menu) => !menu.hasAttribute("data-closed") && isVisible(menu));
+
+		if (controls) return menus.find((menu) => menu.id === controls);
+		const linked = menus.find((menu) => button.id && menu.getAttribute("aria-labelledby") === button.id);
+		if (linked || button.dataset.slot === "xds-menu-trigger") return linked;
+
+		// Older menus have no explicit association with their trigger.
+		if (menus.length === 1 && !menus[0].hasAttribute("aria-labelledby")) return menus[0];
+	}
+
+	function isDeleteAction(element) {
+		const text = normalizeText(element.innerText || element.textContent);
+		return isVisible(element) && ["delete", "删除"].includes(text);
 	}
 
 	function findDeleteMenuItem(menu) {
-		const menuItems = [...menu.querySelectorAll('[role="menuitem"]')].filter(isVisible);
-
-		return menuItems.find((item) => {
-			const text = normalizeText(item.innerText || item.textContent);
-			return text.includes("delete") || text.includes("删除");
-		});
+		return [...menu.querySelectorAll('[role="menuitem"], [data-slot="xds-menu-item"]')].find(isDeleteAction);
 	}
 
 	function findConfirmButton() {
-		const candidates = [
-			'[data-testid="confirmationSheetConfirm"]',
-			'[data-testid="tweetButton"]',
-			'button[role="button"]',
-		];
-
-		return candidates
-			.flatMap((selector) => [...document.querySelectorAll(selector)])
-			.find((button) => {
-				const text = normalizeText(button.innerText || button.textContent);
-				const testId = button.getAttribute("data-testid");
-				return isVisible(button) && (testId === "confirmationSheetConfirm" || text === "delete" || text === "删除");
-			});
+		const selector = '[data-testid="confirmationSheetConfirm"], :is([role="dialog"], [role="alertdialog"], dialog) :is(button, [role="button"])';
+		return [...document.querySelectorAll(selector)].find(isDeleteAction);
 	}
 
 	async function openTweetMenu(tweet, button) {
 		tweet.scrollIntoView({ behavior: "instant", block: "center" });
 		await delay(config.betweenActionsDelay);
 
-		safeClick(button);
-		let menu = await waitFor(getOpenMenu, config.menuTimeout);
-		if (menu) return menu;
-
-		dispatchEscape();
-		await delay(config.betweenActionsDelay);
-
-		safeClick(button);
-		return waitFor(getOpenMenu, config.menuTimeout);
+		for (let attempt = 0; attempt < 2; attempt++) {
+			if (!button.isConnected || !isTargetTweet(tweet)) return null;
+			if (button.getAttribute("aria-expanded") !== "true" && !button.hasAttribute("data-popup-open")) {
+				safeClick(button);
+			}
+			const menu = await waitFor(() => getOpenMenu(button), config.menuTimeout);
+			if (menu) return menu;
+			dispatchEscape();
+			await delay(config.betweenActionsDelay);
+		}
+		return null;
 	}
 
 	async function waitForTweetRemoved(tweet) {
@@ -224,7 +252,7 @@
 		}
 
 		safeClick(confirmButton);
-		await waitForTweetRemoved(tweet);
+		if (!(await waitForTweetRemoved(tweet))) return "removal-unverified";
 		await delay(config.afterDeleteDelay);
 
 		state.deleted += 1;
@@ -279,7 +307,7 @@
 			log("收到停止信号 / Stop requested");
 		};
 
-		log("开始执行。需要停止时，在控制台运行 window.__deleteXStop() / Started. Run window.__deleteXStop() to stop.");
+		log("v1.0.4 开始执行。需要停止时，在控制台运行 window.__deleteXStop() / Started. Run window.__deleteXStop() to stop.");
 
 		if (!state.targetUsername) {
 			warn("无法从当前 URL 识别用户名，请在自己的 Profile 或 Replies 页面运行脚本 / Unable to detect username from URL.");
