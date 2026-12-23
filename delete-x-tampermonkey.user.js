@@ -2,7 +2,7 @@
 // @name         Delete X Tweets Safely
 // @name:zh-CN   安全批量删除 X 推文
 // @namespace    https://github.com/zhoubingyi/delete-Twitter-X-
-// @version      1.0.4
+// @version      1.0.5
 // @description  Add a manual control panel to delete your own X/Twitter tweets and replies.
 // @description:zh-CN 在 X/Twitter 页面添加手动控制面板，用于批量删除自己的推文和回复。
 // @author       delete-Twitter-X-
@@ -26,7 +26,9 @@
 		confirmTimeout: 3000,
 		pageLoadDelay: 1800,
 		betweenActionsDelay: 250,
-		afterDeleteDelay: 900,
+		afterDeleteMin: 3000,
+		afterDeleteMax: 6000,
+		errorDelay: 900,
 		stuckLimit: 4,
 	};
 
@@ -293,7 +295,8 @@
 
 		safeClick(confirmButton);
 		if (!(await waitForTweetRemoved(tweet))) return "removal-unverified";
-		await delay(config.afterDeleteDelay);
+		const { afterDeleteMin, afterDeleteMax } = config;
+		await delay(afterDeleteMin + Math.floor(Math.random() * (afterDeleteMax - afterDeleteMin + 1)));
 
 		state.deleted += 1;
 		state.seenTweets.add(tweet);
@@ -323,7 +326,7 @@
 				state.failures += 1;
 				warn(`删除失败：${error.message}`, error);
 				dispatchEscape();
-				await delay(config.afterDeleteDelay);
+				await delay(config.errorDelay);
 			}
 		}
 
@@ -500,7 +503,7 @@
 		registerMenuCommands();
 		window.__deleteXStart = startDeleting;
 		window.__deleteXStop = stopDeleting;
-		log("v1.0.4 Tampermonkey 脚本已就绪。");
+		log("v1.0.5 Tampermonkey 脚本已就绪。");
 	}
 
 	if (document.readyState === "loading") {

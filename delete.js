@@ -7,7 +7,9 @@
 		confirmTimeout: 3000,
 		pageLoadDelay: 1800,
 		betweenActionsDelay: 250,
-		afterDeleteDelay: 900,
+		afterDeleteMin: 3000,
+		afterDeleteMax: 6000,
+		errorDelay: 900,
 		stuckLimit: 4,
 	};
 
@@ -253,7 +255,8 @@
 
 		safeClick(confirmButton);
 		if (!(await waitForTweetRemoved(tweet))) return "removal-unverified";
-		await delay(config.afterDeleteDelay);
+		const { afterDeleteMin, afterDeleteMax } = config;
+		await delay(afterDeleteMin + Math.floor(Math.random() * (afterDeleteMax - afterDeleteMin + 1)));
 
 		state.deleted += 1;
 		state.seenTweets.add(tweet);
@@ -283,7 +286,7 @@
 				state.failures += 1;
 				warn(`删除失败 / Deletion failed: ${error.message}`, error);
 				dispatchEscape();
-				await delay(config.afterDeleteDelay);
+				await delay(config.errorDelay);
 			}
 		}
 
@@ -307,7 +310,7 @@
 			log("收到停止信号 / Stop requested");
 		};
 
-		log("v1.0.4 开始执行。需要停止时，在控制台运行 window.__deleteXStop() / Started. Run window.__deleteXStop() to stop.");
+		log("v1.0.5 开始执行。需要停止时，在控制台运行 window.__deleteXStop() / Started. Run window.__deleteXStop() to stop.");
 
 		if (!state.targetUsername) {
 			warn("无法从当前 URL 识别用户名，请在自己的 Profile 或 Replies 页面运行脚本 / Unable to detect username from URL.");
